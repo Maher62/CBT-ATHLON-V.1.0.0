@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: cbt-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cbt
+      POSTGRES_USER: cbt
+      POSTGRES_PASSWORD: cbt
+    ports:
+      - "5432:5432"
+    volumes:
+      - cbt_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cbt -d cbt"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: cbt-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - cbt_redisdata:/data
+
+  minio:
+    image: minio/minio:latest
+    container_name: cbt-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - cbt_miniodata:/data
+
+  createbuckets:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      mc alias set local http://minio:9000 minioadmin minioadmin;
+      mc mb -p local/cbt-files || true;
+      exit 0;
+      "
+
+volumes:
+  cbt_pgdata:
+  cbt_redisdata:
+  cbt_miniodata:

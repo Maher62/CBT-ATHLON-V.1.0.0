@@ -1,0 +1,38 @@
+{
+  "name": "cbt",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CBT multi-kampus (parity GarudaCBT + PWA offline)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:api": "npm run dev -w @cbt/api",
+    "dev:web": "npm run dev -w @cbt/web",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "npm run db:generate -w @cbt/api",
+    "db:migrate": "npm run db:migrate -w @cbt/api",
+    "db:push": "npm run db:push -w @cbt/api",
+    "db:seed": "npm run db:seed -w @cbt/api",
+    "dev:db": "npm run dev:db -w @cbt/api"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "npm@11.20.0",
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "prisma@6.19.3": true,
+    "@embedded-postgres/windows-x64@19.0.0-beta.20": true
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "baseUrl": "./",
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "commonjs",
+    "declaration": false,
+    "incremental": true,
+    "strictPropertyInitialization": false,
+    "paths": {
+      "@cbt/types": ["../../packages/types/src"]
+    }
+  },
+  "include": ["src/**/*.ts", "prisma/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

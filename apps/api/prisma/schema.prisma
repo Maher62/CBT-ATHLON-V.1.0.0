@@ -1,0 +1,869 @@
+// Prisma schema — CBT Multi-Kampus
+// Database: PostgreSQL 16
+//
+// Catatan Sprint 1:
+// - ID memakai UUID (text) agar portabel saat migrasi awal.
+// - Tenant memakai foundationId + campusId; RLS diaktifkan lewat migration SQL manual.
+// - Enum UPPER_CASE agar konsisten dengan @cbt/types.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================= ENUMS =============================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum StudentStatus {
+  ACTIVE
+  GRADUATED
+  TRANSFERRED
+  DROPPED
+}
+
+enum MembershipScope {
+  FOUNDATION
+  CAMPUS
+}
+
+enum QuestionType {
+  SINGLE_CHOICE
+  MULTI_CHOICE
+  TRUE_FALSE
+  MATCHING
+  SHORT_ANSWER
+  ESSAY
+  FILE_UPLOAD
+}
+
+enum QuestionStatus {
+  DRAFT
+  REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+enum QuestionScope {
+  PRIVATE
+  CAMPUS
+  FOUNDATION
+}
+
+enum MediaKind {
+  IMAGE
+  AUDIO
+  VIDEO
+  FILE
+}
+
+enum PackageStatus {
+  DRAFT
+  READY
+  SCHEDULED
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum ScheduleStatus {
+  DRAFT
+  PUBLISHED
+  ONGOING
+  CLOSED
+}
+
+enum ParticipantStatus {
+  INVITED
+  CONFIRMED
+  ATTENDED
+  ABSENT
+}
+
+enum AttemptStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  SUBMITTED
+  GRADING
+  GRADED
+  EXPIRED
+  VOIDED
+}
+
+enum ProctorEventType {
+  TAB_BLUR
+  FULLSCREEN_EXIT
+  COPY
+  PASTE
+  CONTEXT_MENU
+  MULTI_TAB
+  DEVTOOLS
+  NETWORK_LOST
+  SUSPICIOUS_INPUT
+}
+
+enum AttemptActionType {
+  RESET_TIMER
+  RESET_PERMISSION
+  FORCE_SUBMIT
+  RETAKE
+  WARN
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  WHATSAPP
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+// ============================= TENANCY =============================
+
+model Foundation {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  logoUrl   String?
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  campuses      Campus[]
+  users         User[]
+  memberships   Membership[]
+  roles         Role[]
+  academicYears AcademicYear[]
+  auditLogs     AuditLog[]
+  notifications Notification[]
+  settingsRows  Setting[]
+  subscriptions Subscription[]
+  invoices      Invoice[]
+}
+
+model Campus {
+  id           String   @id @default(uuid())
+  foundationId String
+  code         String
+  name         String
+  address      String?
+  timezone     String   @default("Asia/Jakarta")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  foundation Foundation @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+
+  memberships      Membership[]
+  academicYears    AcademicYear[]
+  classes          Class[]
+  subjects         Subject[]
+  teachers         Teacher[]
+  students         Student[]
+  departments      Department[]
+  extracurriculars Extracurricular[]
+  questionBanks    QuestionBank[]
+  examPackages     ExamPackage[]
+  examSchedules    ExamSchedule[]
+  examRooms        ExamRoom[]
+  auditLogs        AuditLog[]
+  settingsRows     Setting[]
+
+  @@unique([foundationId, code])
+}
+
+// ============================= IDENTITY & RBAC =============================
+
+model User {
+  id               String     @id @default(uuid())
+  foundationId     String
+  email            String     @unique
+  username         String
+  fullName         String
+  passwordHash     String
+  status           UserStatus @default(ACTIVE)
+  refreshTokenHash String?
+  lastLoginAt      DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  foundation Foundation @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+
+  memberships           Membership[]
+  teacher               Teacher?
+  student               Student?
+  createdQuestionBanks  QuestionBank[]  @relation("BankCreator")
+  createdExamPackages   ExamPackage[]   @relation("PackageCreator")
+  gradings              Grading[]
+  attemptActions        AttemptAction[]
+  guardians             Guardian[]
+  auditLogs             AuditLog[]
+  notifications         Notification[]
+
+  @@unique([foundationId, username])
+  @@index([foundationId])
+}
+
+model Role {
+  id           String   @id @default(uuid())
+  foundationId String
+  code         String
+  name         String
+  description  String?
+  isSystem     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  foundation      Foundation       @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+  memberships     Membership[]
+  rolePermissions RolePermission[]
+
+  @@unique([foundationId, code])
+}
+
+model Permission {
+  id          String  @id @default(uuid())
+  code        String  @unique
+  name        String
+  description String?
+
+  rolePermissions RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model Membership {
+  id           String          @id @default(uuid())
+  userId       String
+  foundationId String
+  campusId     String?
+  roleId       String
+  scope        MembershipScope @default(CAMPUS)
+  isActive     Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  foundation Foundation @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+  campus     Campus?    @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, campusId, roleId])
+  @@index([foundationId, campusId])
+}
+
+// ============================= AKADEMIK =============================
+
+model AcademicYear {
+  id           String   @id @default(uuid())
+  foundationId String
+  campusId     String
+  name         String
+  startDate    DateTime
+  endDate      DateTime
+  isActive     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  foundation Foundation @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+  campus     Campus     @relation(fields: [campusId], references: [id], onDelete: Cascade)
+
+  semesters     Semester[]
+  classSubjects ClassSubject[]
+
+  @@unique([campusId, name])
+}
+
+model Semester {
+  id             String  @id @default(uuid())
+  academicYearId String
+  name           String
+  term           Int
+  isActive       Boolean @default(false)
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+
+  @@unique([academicYearId, term])
+}
+
+model Class {
+  id                String @id @default(uuid())
+  campusId          String
+  name              String
+  level             Int
+  homeroomTeacherId String?
+
+  campus          Campus       @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  homeroomTeacher Teacher?     @relation("Homeroom", fields: [homeroomTeacherId], references: [id], onDelete: SetNull)
+  students        Student[]
+  classSubjects   ClassSubject[]
+
+  @@unique([campusId, name])
+}
+
+model Subject {
+  id       String  @id @default(uuid())
+  campusId String
+  code     String
+  name     String
+  category String?
+
+  campus        Campus         @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  classSubjects ClassSubject[]
+  questionBanks QuestionBank[]
+
+  @@unique([campusId, code])
+}
+
+model Teacher {
+  id       String  @id @default(uuid())
+  userId   String  @unique
+  campusId String
+  nip      String?
+  phone    String?
+
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campus          Campus         @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  homeroomClasses Class[]        @relation("Homeroom")
+  classSubjects   ClassSubject[]
+
+  @@unique([campusId, nip])
+}
+
+model Department {
+  id          String  @id @default(uuid())
+  campusId    String
+  code        String
+  name        String
+  description String?
+  isActive    Boolean @default(true)
+  createdAt   DateTime @default(now())
+
+  campus   Campus    @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  students Student[]
+
+  @@unique([campusId, code])
+}
+
+model Extracurricular {
+  id          String  @id @default(uuid())
+  campusId    String
+  name        String
+  coach       String?
+  description String?
+  isActive    Boolean @default(true)
+  createdAt   DateTime @default(now())
+
+  campus Campus @relation(fields: [campusId], references: [id], onDelete: Cascade)
+
+  @@unique([campusId, name])
+}
+
+model Student {
+  id           String        @id @default(uuid())
+  userId       String?       @unique
+  campusId     String
+  fullName     String
+  nis          String
+  nisn         String?
+  classId      String?
+  departmentId String?
+  gender       Gender?
+  birthDate    DateTime?
+  phone        String?
+  address      String?
+  status       StudentStatus @default(ACTIVE)
+  createdAt    DateTime      @default(now())
+
+  user       User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  campus     Campus      @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  class      Class?      @relation(fields: [classId], references: [id], onDelete: SetNull)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  guardians    Guardian[]
+  participants ExamParticipant[]
+  attempts     ExamAttempt[]
+
+  @@unique([campusId, nis])
+  @@index([classId])
+  @@index([departmentId])
+}
+
+model Guardian {
+  id        String  @id @default(uuid())
+  studentId String
+  userId    String?
+  name      String
+  phone     String?
+  relation  String?
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+model ClassSubject {
+  id             String @id @default(uuid())
+  classId        String
+  subjectId      String
+  teacherId      String?
+  academicYearId String
+
+  class        Class        @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject      Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  teacher      Teacher?     @relation(fields: [teacherId], references: [id], onDelete: SetNull)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, subjectId, academicYearId])
+}
+
+// ============================= BANK SOAL =============================
+
+model QuestionBank {
+  id          String        @id @default(uuid())
+  campusId    String
+  createdById String
+  code        String
+  title       String
+  subjectId   String?
+  scope       QuestionScope @default(CAMPUS)
+  isActive    Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+
+  campus    Campus    @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  createdBy User      @relation("BankCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  subject   Subject?  @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+
+  questions    Question[]
+  blueprints   Blueprint[]
+  examPackages ExamPackage[]
+
+  @@unique([campusId, code])
+}
+
+model Question {
+  id          String         @id @default(uuid())
+  bankId      String
+  type        QuestionType
+  status      QuestionStatus @default(DRAFT)
+  stem        String
+  explanation String?
+  difficulty  Int            @default(3)
+  score       Float          @default(1)
+  metadata    Json           @default("{}")
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  bank QuestionBank @relation(fields: [bankId], references: [id], onDelete: Cascade)
+
+  options          QuestionOption[]
+  matches          QuestionMatch[]
+  media            QuestionMedia[]
+  packageQuestions ExamPackageQuestion[]
+  answers          Answer[]
+  gradings         Grading[]
+  itemAnalyses     ItemAnalysis[]
+
+  @@index([bankId, type])
+}
+
+model QuestionOption {
+  id         String  @id @default(uuid())
+  questionId String
+  label      String
+  content    String
+  isCorrect  Boolean @default(false)
+  sortOrder  Int     @default(0)
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, label])
+}
+
+model QuestionMatch {
+  id         String @id @default(uuid())
+  questionId String
+  leftText   String
+  rightText  String
+  sortOrder  Int    @default(0)
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+model QuestionMedia {
+  id         String    @id @default(uuid())
+  questionId String
+  kind       MediaKind
+  url        String
+  alt        String?
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+model Blueprint {
+  id        String   @id @default(uuid())
+  bankId    String
+  name      String
+  rules     Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  bank QuestionBank @relation(fields: [bankId], references: [id], onDelete: Cascade)
+}
+
+// ============================= PAKET & JADWAL =============================
+
+model ExamPackage {
+  id                 String        @id @default(uuid())
+  campusId           String
+  bankId             String
+  createdById        String
+  name               String
+  description        String?
+  durationMinutes    Int
+  minDurationMinutes Int           @default(0)
+  shuffleQuestions   Boolean       @default(true)
+  shuffleOptions     Boolean       @default(true)
+  showResult         Boolean       @default(false)
+  passingScore       Float?
+  maxAttempts        Int           @default(1)
+  status             PackageStatus @default(DRAFT)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  campus    Campus       @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  bank      QuestionBank @relation(fields: [bankId], references: [id], onDelete: Restrict)
+  createdBy User         @relation("PackageCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  packageQuestions ExamPackageQuestion[]
+  schedules        ExamSchedule[]
+
+  @@index([campusId, status])
+}
+
+model ExamPackageQuestion {
+  id         String @id @default(uuid())
+  packageId  String
+  questionId String
+  sortOrder  Int    @default(0)
+  score      Float  @default(1)
+
+  package  ExamPackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([packageId, questionId])
+}
+
+model ExamSchedule {
+  id            String         @id @default(uuid())
+  packageId     String
+  campusId      String
+  title         String
+  status        ScheduleStatus @default(DRAFT)
+  tokenRequired Boolean        @default(false)
+  token         String?
+  startAt       DateTime
+  endAt         DateTime
+  publishedAt   DateTime?
+  createdAt     DateTime       @default(now())
+
+  package ExamPackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  campus  Campus      @relation(fields: [campusId], references: [id], onDelete: Cascade)
+
+  sessions     ExamSession[]
+  participants ExamParticipant[]
+  attempts     ExamAttempt[]
+  itemAnalyses ItemAnalysis[]
+
+  @@index([campusId, status, startAt])
+}
+
+model ExamRoom {
+  id       String @id @default(uuid())
+  campusId String
+  name     String
+  capacity Int    @default(30)
+
+  campus       Campus            @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  sessions     ExamSession[]
+  participants ExamParticipant[]
+
+  @@unique([campusId, name])
+}
+
+model ExamSession {
+  id         String   @id @default(uuid())
+  scheduleId String
+  name       String
+  startsAt   DateTime
+  endsAt     DateTime
+  roomId     String?
+
+  schedule     ExamSchedule      @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  room         ExamRoom?         @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  participants ExamParticipant[]
+
+  @@unique([scheduleId, name])
+}
+
+model ExamParticipant {
+  id         String            @id @default(uuid())
+  scheduleId String
+  studentId  String
+  sessionId  String?
+  roomId     String?
+  seatNo     String?
+  status     ParticipantStatus @default(INVITED)
+
+  schedule ExamSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  student  Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  session  ExamSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  room     ExamRoom?    @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  @@unique([scheduleId, studentId])
+}
+
+// ============================= PENGERJAAN & PENILAIAN =============================
+
+model ExamAttempt {
+  id                String        @id @default(uuid())
+  scheduleId        String
+  studentId         String
+  attemptNo         Int           @default(1)
+  status            AttemptStatus @default(NOT_STARTED)
+  startedAt         DateTime?
+  submittedAt       DateTime?
+  serverDeadline    DateTime
+  lastHeartbeatAt   DateTime?
+  score             Float?
+  maxScore          Float?
+  violationCount    Int           @default(0)
+  deviceFingerprint String?
+  ip                String?
+  version           Int           @default(0)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  schedule ExamSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  student  Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  answers           Answer[]
+  gradings          Grading[]
+  proctoringEvents  ProctoringEvent[]
+  actions           AttemptAction[]
+  result            Result?
+  offlineLogs       OfflineSyncLog[]
+
+  @@unique([scheduleId, studentId, attemptNo])
+  @@index([status])
+  @@index([serverDeadline])
+}
+
+model Answer {
+  id             String   @id @default(uuid())
+  attemptId      String
+  questionId     String
+  answer         Json?
+  isFlagged      Boolean  @default(false)
+  clientSeq      Int      @default(0)
+  idempotencyKey String   @unique
+  updatedAt      DateTime @updatedAt
+
+  attempt  ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, questionId])
+  @@index([attemptId])
+}
+
+model Grading {
+  id         String   @id @default(uuid())
+  attemptId  String
+  questionId String
+  graderId   String
+  score      Float
+  rubric     Json     @default("{}")
+  comment    String?
+  gradedAt   DateTime @default(now())
+
+  attempt  ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  grader   User        @relation(fields: [graderId], references: [id], onDelete: Restrict)
+
+  @@unique([attemptId, questionId])
+}
+
+model Result {
+  id          String    @id @default(uuid())
+  attemptId   String    @unique
+  rawScore    Float
+  finalScore  Float
+  grade       String?
+  rank        Int?
+  isPassed    Boolean   @default(false)
+  publishedAt DateTime?
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([publishedAt])
+}
+
+model ProctoringEvent {
+  id         String           @id @default(uuid())
+  attemptId  String
+  type       ProctorEventType
+  payload    Json             @default("{}")
+  occurredAt DateTime
+  receivedAt DateTime         @default(now())
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId, occurredAt])
+}
+
+model AttemptAction {
+  id        String            @id @default(uuid())
+  attemptId String
+  actorId   String
+  action    AttemptActionType
+  reason    String?
+  metadata  Json              @default("{}")
+  createdAt DateTime          @default(now())
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  actor   User        @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([attemptId, createdAt])
+}
+
+model ItemAnalysis {
+  id              String   @id @default(uuid())
+  scheduleId      String
+  questionId      String
+  pValue          Float
+  dValue          Float
+  distractorStats Json     @default("{}")
+  pointBiserial   Float?
+  flag            String   @default("good")
+  computedAt      DateTime @default(now())
+  attemptCount    Int      @default(0)
+
+  schedule ExamSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  question Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduleId, questionId])
+  @@index([flag])
+}
+
+model OfflineSyncLog {
+  id             String   @id @default(uuid())
+  attemptId      String
+  clientSeq      Int
+  idempotencyKey String   @unique
+  payloadHash    String
+  receivedAt     DateTime @default(now())
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId, clientSeq])
+}
+
+// ============================= OPERASIONAL =============================
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  foundationId String?
+  campusId     String?
+  actorId      String?
+  action       String
+  entity       String
+  entityId     String?
+  before       Json?
+  after        Json?
+  ip           String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  foundation Foundation? @relation(fields: [foundationId], references: [id], onDelete: SetNull)
+  campus     Campus?     @relation(fields: [campusId], references: [id], onDelete: SetNull)
+  actor      User?       @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([foundationId, createdAt])
+  @@index([entity, entityId])
+}
+
+model Notification {
+  id           String              @id @default(uuid())
+  foundationId String
+  userId       String
+  channel      NotificationChannel @default(IN_APP)
+  status       NotificationStatus  @default(PENDING)
+  title        String
+  body         String
+  readAt       DateTime?
+  sentAt       DateTime?
+  createdAt    DateTime            @default(now())
+
+  foundation Foundation @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+model Setting {
+  id           String  @id @default(uuid())
+  foundationId String
+  campusId     String?
+  key          String
+  value        Json    @default("{}")
+
+  foundation Foundation @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+  campus     Campus?    @relation(fields: [campusId], references: [id], onDelete: Cascade)
+
+  @@unique([foundationId, campusId, key])
+}
+
+model Subscription {
+  id           String    @id @default(uuid())
+  foundationId String
+  plan         String    @default("free")
+  status       String    @default("trial")
+  seats        Int       @default(50)
+  startedAt    DateTime  @default(now())
+  expiresAt    DateTime?
+
+  foundation Foundation @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+}
+
+model Invoice {
+  id           String    @id @default(uuid())
+  foundationId String
+  number       String    @unique
+  amount       Float
+  status       String    @default("unpaid")
+  dueAt        DateTime?
+  paidAt       DateTime?
+  createdAt    DateTime  @default(now())
+
+  foundation Foundation @relation(fields: [foundationId], references: [id], onDelete: Cascade)
+}
